@@ -1,4 +1,7 @@
 `timescale 1ns / 1ps
+// One file holds all CPU modules (Vivado project layout), so the
+// "file name must match module name" style rule does not apply here.
+/* verilator lint_off DECLFILENAME */
 //////////////////////////////////////////////////////////////////////////////////
 // Company: Penn State College of Engineering
 // Engineer: Dohyoung Ko
@@ -30,8 +33,8 @@ module progCounter(
 endmodule
 
 module instMemory(
-    input [31:0] pc,                    // address of fetching instruction
-    output reg [31:0] instOut           // fetched 32-bit instruction
+    input [5:0] addr,                   // word address of fetching instruction (pc[7:2])
+    output wire [31:0] instOut          // fetched 32-bit instruction
     );
     
     // internal components
@@ -86,9 +89,7 @@ module instMemory(
         };
     end
     
-    always@(*) begin                    // asynchronous read
-        instOut = memory[pc[31:2]];     // pc[31:0] is the starting address of target instruction
-    end
+    assign instOut = memory[addr];      // asynchronous read, one word per instruction
 endmodule
 
 module pcAdder(
@@ -106,6 +107,7 @@ module IFIDreg(
     input wpcir,                        // program counter write enable
     output reg [31:0] dinstOut
     );
+    initial dinstOut = 32'h00000000;    // power-up: NOP in IF/ID
     always@(posedge clk) begin
         if (wpcir) begin                // no pipeline stall
             dinstOut <= instOut;        // fetch next instruction
@@ -133,28 +135,15 @@ module controlUnit(
     output reg [3:0] aluc,              // ALU control signal
     output reg aluimm,                  // ALU immediate selector signal
     output reg regrt,                   // register rt (result)
-    output reg wpcir,                   // Write enable for the PC and IF/ID reg
+    output wire wpcir,                  // Write enable for the PC and IF/ID reg
     output reg [1:0] fwdb,              // register B forwarding signal
     output reg [1:0] fwda               // register A forwarding signal
     );
-    reg i_rt;                           // instruction uses rt
-    reg i_rs;                           // instruction uses rs
-    reg stall;                          // pipeline stall signal
-    
-    initial begin
-        wpcir = 1;
-    end
-    
-    always@(*) begin                    // hazard detection unit
-        i_rt = ((rt == ern) | (rt == mrn));
-        i_rs = ((rs == ern) | (rs == mrn));
-        stall = ewreg & em2reg & (ern!=0) & (i_rs & (ern == rs) | i_rt & (ern == rt));
-        if (stall) begin
-            wpcir = 0;
-        end else begin
-            wpcir = 1;
-        end
-    end
+    // hazard detection unit
+    wire i_rt = ((rt == ern) | (rt == mrn));    // instruction uses rt
+    wire i_rs = ((rs == ern) | (rs == mrn));    // instruction uses rs
+    wire stall = ewreg & em2reg & (ern!=0) & (i_rs & (ern == rs) | i_rt & (ern == rt));
+    assign wpcir = ~stall;              // freeze PC and IF/ID on a lw-use stall
     
     always@(*) begin                    // forwarding unit
         if (stall) begin
@@ -195,6 +184,13 @@ module controlUnit(
     end
     
     always@(*) begin                    // determine control signal
+        // defaults: any unlisted opcode/funct becomes a NOP (no latches inferred)
+        aluc = 4'b0000;
+        wreg = 0;
+        m2reg = 0;
+        wmem = 0;
+        aluimm = 0;
+        regrt = 0;
         if (stall) begin                // cancel current instruction (NOP)
             aluc = 4'b0000;             // don't care
             wreg = 0;                   // not writing to register
@@ -260,6 +256,7 @@ module controlUnit(
                     aluimm = 0;         // R-type: not immediate
                     regrt = 0;          // write to register rd
                 end
+                default: ;              // unsupported funct: NOP (defaults above)
             endcase
         end
         6'b100011:                  // Load Word
@@ -316,6 +313,7 @@ module controlUnit(
             aluimm = 1;             // use sign-extended constant
             regrt = 1;              // write to register rd
         end
+        default: ;                  // unsupported opcode: NOP (defaults above)
         endcase
     end
 endmodule
@@ -347,18 +345,12 @@ module fqaMux(
 );
 
     always@(*) begin
-        if (fwda == 2'b00) begin
-            da = qa;                   // forward from register file
-        end
-        else if (fwda == 2'b01) begin
-            da = r;                     // forward from ALU output
-        end
-        else if (fwda == 2'b10) begin
-            da = mr;                   // forward from EXE/MEM register
-        end
-        else if (fwda == 2'b11) begin
-            da = mdo;                   // forward from Memory output
-        end
+        case (fwda)
+            2'b00:   da = qa;      // no forwarding: register file
+            2'b01:   da = r;       // EXE hazard: forward from ALU output
+            2'b10:   da = mr;      // MEM hazard: forward from EXE/MEM register
+            default: da = mdo;     // 2'b11, lw-use: forward from memory output
+        endcase
     end
 endmodule
 
@@ -372,18 +364,12 @@ module fqbMux(
 );
 
     always@(*) begin
-        if (fwdb == 2'b00) begin
-            db = qb;                    // return from register file
-        end
-        if (fwdb == 2'b01) begin
-            db = r;                     // forward from ALU output
-        end
-        if (fwdb == 2'b10) begin
-            db = mr;                    // forward from EXE/MEM
-        end
-        if (fwdb == 2'b11) begin
-            db = mdo;                   // forward from Memory output
-        end
+        case (fwdb)
+            2'b00:   db = qb;      // no forwarding: register file
+            2'b01:   db = r;       // EXE hazard: forward from ALU output
+            2'b10:   db = mr;      // MEM hazard: forward from EXE/MEM register
+            default: db = mdo;     // 2'b11, lw-use: forward from memory output
+        endcase
     end
 endmodule
 
@@ -394,8 +380,8 @@ module regFile(
     input [31:0] wbData,            // data writing to the register
     input wwreg,                    // control signal: enable write to register
     input clk,                      // clock signal
-    output reg [31:0] qa,           // var for $rs content
-    output reg [31:0] qb            // var for $rt content
+    output wire [31:0] qa,          // var for $rs content
+    output wire [31:0] qb           // var for $rt content
     );
     // internal components
     reg [31:0] registers [0:31];
@@ -404,7 +390,7 @@ module regFile(
     initial begin               
         // zero register
         registers[0] = 32'h00000000;
-        // initialize first 11 registers
+        // initialize registers $1-$11
         registers[1] = 32'h00000000;
         registers[2] = 32'ha00000aa;
         registers[3] = 32'h10000011;
@@ -416,16 +402,14 @@ module regFile(
         registers[9] = 32'h70000077;
         registers[10] = 32'h80000088;
         registers[11] = 32'h90000099;
-        // initialize rest of the registers to 0
-        for (i=11; i<31; i=i+1) begin
-            registers[i] <= 32'h0000;
+        // initialize the rest ($12-$31) to 0
+        for (i=12; i<32; i=i+1) begin
+            registers[i] = 32'h00000000;
         end
     end
     
-    always@(*) begin
-        qa = registers[rs];         // read from register $rs
-        qb = registers[rt];         // read from register $rt
-    end
+    assign qa = registers[rs];      // asynchronous read of register $rs
+    assign qb = registers[rt];      // asynchronous read of register $rt
     
     always@(negedge clk) begin      // synchronous write to register
         if (wwreg == 1)
@@ -439,7 +423,7 @@ module immExtender(                 // sign extend 16-bit to 32-bit
     );
     
     always@(*) begin
-        imm32={{imm[15]*16},imm};   // concatenate first 16 MSBs with sign bit
+        imm32={{16{imm[15]}},imm};  // replicate sign bit into upper 16 bits
     end
 endmodule
 
@@ -466,6 +450,10 @@ module IDEXEreg(                    // ID/EXE pipeline register
     output reg [31:0] eqb,
     output reg [31:0] eimm32
     );
+
+    initial begin                   // power-up: bubble in ID/EXE
+        ewreg = 0; em2reg = 0; ewmem = 0; edestReg = 0;
+    end
 
     always@(posedge clk) begin      // assign ID -> EXE
         ewreg <= wreg;
@@ -539,6 +527,8 @@ module Alu(                     // combinational element
             begin
                 r = eqa ^ b;
             end
+        default:                // unsupported ALU control
+            r = 32'h00000000;
         endcase
     end
 endmodule
@@ -559,6 +549,10 @@ module EXEMEMreg(                   // sequential element
     output reg [31:0] mqb
 );
 
+    initial begin                   // power-up: bubble in EXE/MEM
+        mwreg = 0; mm2reg = 0; mwmem = 0; mdestReg = 0;
+    end
+
     always@(posedge clk) begin      // assign EXE -> MEM
         mwreg <= ewreg;
         mm2reg <= em2reg;
@@ -570,11 +564,11 @@ module EXEMEMreg(                   // sequential element
 endmodule
 
 module dataMem(                     // both asynchronous & synchronous action
-    input [31:0] mr,                // memory address
+    input [5:0] addr,               // word address (mr[7:2])
     input [31:0] mqb,               // data to write in memory
     input mwmem,                    // write to memory signal
     input clk,                      // clk signal for write op
-    output reg [31:0] mdo           // memory output
+    output wire [31:0] mdo          // memory output
 );
     reg [31:0] memory[0:63];        // 64 slots of 32 bits wide memory line
     
@@ -592,13 +586,11 @@ module dataMem(                     // both asynchronous & synchronous action
         memory[9] = 32'h90000099;
     end
     
-    always@(*) begin                    // asynchronous read from memory
-        mdo = memory[mr[31:2]];
-    end
+    assign mdo = memory[addr];          // asynchronous read from memory
     
     always@(negedge clk) begin          // synchronous write to memory
         if (mwmem == 1) begin           // memory write enabled
-            memory[mr[31:2]] <= mqb;
+            memory[addr] <= mqb;
         end
     end
 endmodule
@@ -616,6 +608,10 @@ module MEMWBreg(
     output reg [31:0] wr,
     output reg [31:0] wdo
 );
+
+    initial begin                   // power-up: bubble in MEM/WB
+        wwreg = 0; wm2reg = 0; wdestReg = 0;
+    end
 
     always@(posedge clk) begin      // assign MEM -> WB
         wwreg <= mwreg;
@@ -743,7 +739,7 @@ module datapath(
         .nextPc(nextpc)
     );
     instMemory InstMemory (         // connect instruction memory
-        .pc(pc),
+        .addr(pc[7:2]),             // byte address -> word index (64-word memory)
         .instOut(instOut)
     );
     IFIDreg IFIDReg (               // connect IF/ID register
@@ -784,7 +780,7 @@ module datapath(
         .mdo(mdo),
         .db(db)
     );
-    regRt RegRt(                    // connect regRt
+    regRt DestRegMux(               // connect regRt (destination register select)
         .rt(dinstOut[20:16]),
         .rd(dinstOut[15:11]),
         .regrt(regrt),
@@ -831,7 +827,7 @@ module datapath(
         .wdo(wdo)
     );
     dataMem DataMem(                // connect Data Memory
-        .mr(mr),
+        .addr(mr[7:2]),             // byte address -> word index (64-word memory)
         .mqb(mqb),
         .mwmem(mwmem),
         .clk(clk),

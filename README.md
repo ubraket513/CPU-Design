@@ -28,16 +28,50 @@ If the processor needs to stall, the control unit sets the write enable signal (
 This forwarding architecture along with hazard detection is beneficial in terms of performance because the CPU does not have to wait until the data is finally ready at WB stage. Instead, it can use data in subsequent instructions as soon as it is available. This way, a CPU have a smaller number of stalls and finish the same number of instructions in fewer number of clock cycles even if the program has a lot of dependencies in between instructions.
 
 ## Verification
-The implementation of this processor is verified by the following set of MIPS instructions. 
+The processor is tested with the following MIPS program. The simulation checks the final register values against the expected results below.
 
-1 	lw $9, 4($1)
+| # | Instruction | Hazard exercised | Expected result |
+|---|---|---|---|
+| 1 | `lw $9, 4($1)` | – | `$9 = 0x10000011` |
+| 2 | `add $8, $8, $9` | lw-use (1 stall, forward from memory) | `$8 = 0x70000077` |
+| 3 | `sub $4, $9, $8` | EX hazard on `$8` | `$4 = 0x9fffff9a` |
+| 4 | `or $5, $8, $9` | MEM hazard on `$8` | `$5 = 0x70000077` |
+| 5 | `xor $6, $8, $9` | – | `$6 = 0x60000066` |
+| 6 | `and $7, $8, $9` | – | `$7 = 0x10000011` |
 
-2 	add $8, $8, $9
+The test also checks that the register file initializes `$11 = 0x90000099` and `$31 = 0`.
 
-3 	sub $4, $9, $8
+This is one short program, so it covers only the hazard cases above. Branches, jumps and `sw` are not tested.
 
-4 	or $5, $8, $9
+## Project Layout
+- `Final_Project.srcs/sources_1/new/datapath.v` – CPU design (all modules)
+- `Final_Project.srcs/sim_1/new/testbench.v` – clock-only testbench used by Vivado
+- `sim/sim_top.v` – simulation wrapper: waveform dump, per-cycle trace, register checks
+- `sim/cpu.gtkw` – GTKWave signal layout, grouped by pipeline stage
+- `Makefile` – open-source simulation and lint commands
+- `Final_Project.srcs/utils_1/imports/Final_Project/bitstream_set.tcl` – pre-bitstream hook (downgrades unconstrained-I/O DRC checks to warnings)
+- `Final_Project.xpr` – Vivado 2019.1 project (target part `xc7z020clg484-3`)
 
-5 	xor $6, $8, $9
+## Running the Simulation
+Requires [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) (Icarus Verilog, Verilator, GTKWave) on your `PATH`.
 
-6 	and $7, $8, $9
+```
+make sim    # compile, run, and check results (writes sim/build/cpu.vcd)
+make wave   # open the waveform in GTKWave
+make lint   # Verilator lint
+```
+
+To build in Vivado, open `Final_Project.xpr` and run synthesis, implementation and bitstream generation. Vivado output folders (`Final_Project.runs/`, `.sim/`, `.cache/`, …) are not tracked in git.
+
+## Changes Since the Original Submission
+- Fixed the immediate sign extension (`{16{imm[15]}}`). The old code did not sign-extend negative offsets.
+- Fixed register file initialization so that `$11` keeps its value and `$31` is set.
+- Added default values to the control unit, ALU and forwarding muxes so that synthesis does not infer latches. Unsupported instructions now act as NOPs.
+- Pipeline control registers now start at 0, so the pipeline starts empty. This replaces an `initial` on `wpcir` that only worked because of simulator event order.
+- Instruction and data memories take a 6-bit word address (64 words each).
+- The design is now lint-clean in Verilator and Icarus Verilog.
+
+## Known Limitations
+- There is no reset input. Start-up state comes from `initial` values, which Vivado supports for FPGA flip-flops.
+- No timing constraints (`.xdc`) are included, so the maximum clock frequency has not been measured.
+- No bitstream is included. Generate one in Vivado (see above).

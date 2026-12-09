@@ -1,0 +1,64 @@
+[*] GTKWave layout for the 5-stage pipelined MIPS CPU
+[dumpfile] "build/cpu.vcd"
+[timestart] 0
+[size] 1600 900
+[sst_width] 260
+[signals_width] 260
+[sst_expanded] 1
+@28
+sim_top.tb.clk_tb
+@200
+-IF stage
+@24
+sim_top.tb.datapath_tb.pc[31:0]
+@22
+sim_top.tb.datapath_tb.instOut[31:0]
+@200
+-ID stage (hazard detection + forwarding)
+@22
+sim_top.tb.datapath_tb.dinstOut[31:0]
+@28
+sim_top.tb.datapath_tb.wpcir
+sim_top.tb.datapath_tb.fwda[1:0]
+sim_top.tb.datapath_tb.fwdb[1:0]
+@22
+sim_top.tb.datapath_tb.da[31:0]
+sim_top.tb.datapath_tb.db[31:0]
+@200
+-EXE stage
+@28
+sim_top.tb.datapath_tb.ewreg
+sim_top.tb.datapath_tb.em2reg
+@24
+sim_top.tb.datapath_tb.edestReg[4:0]
+@22
+sim_top.tb.datapath_tb.eqa[31:0]
+sim_top.tb.datapath_tb.b[31:0]
+sim_top.tb.datapath_tb.r[31:0]
+@200
+-MEM stage
+@28
+sim_top.tb.datapath_tb.mwreg
+sim_top.tb.datapath_tb.mm2reg
+@24
+sim_top.tb.datapath_tb.mdestReg[4:0]
+@22
+sim_top.tb.datapath_tb.mr[31:0]
+sim_top.tb.datapath_tb.mdo[31:0]
+@200
+-WB stage
+@28
+sim_top.tb.datapath_tb.wwreg
+@24
+sim_top.tb.datapath_tb.wdestReg[4:0]
+@22
+sim_top.tb.datapath_tb.wbData[31:0]
+@200
+-Register file (results)
+@22
+sim_top.reg9[31:0]
+sim_top.reg8[31:0]
+sim_top.reg4[31:0]
+sim_top.reg5[31:0]
+sim_top.reg6[31:0]
+sim_top.reg7[31:0]

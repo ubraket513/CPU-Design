@@ -1,0 +1,16 @@
+# Vivado generated output (rebuilt from Final_Project.xpr + Final_Project.srcs)
+Final_Project.cache/
+Final_Project.hw/
+Final_Project.ip_user_files/
+Final_Project.runs/
+Final_Project.sim/
+*.jou
+*.log
+*.str
+.Xil/
+
+# Open-source simulation output
+sim/build/
+
+# Local tool state
+.serena/
